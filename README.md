@@ -1,4 +1,4 @@
-# @frasma-studio/extractor
+# Extractify
 
 A TypeScript library for data extraction with functional utilities and AI-powered document processing.
 
@@ -13,7 +13,7 @@ A TypeScript library for data extraction with functional utilities and AI-powere
 ## Installation
 
 ```bash
-npm install @frasma-studio/extractor
+npm install @frasma/extractify
 ```
 
 ## Document Extraction
@@ -23,7 +23,7 @@ Extract structured data from documents (PDFs and images) using OpenAI's Vision A
 ### Basic Usage
 
 ```typescript
-import { extractFromDocument } from "@frasma-studio/extractor";
+import { extractFromDocument } from "@frasma/extractify";
 
 // Define what to extract
 const schema = [
@@ -66,7 +66,7 @@ if (result.success) {
 ### Extracting Lists (e.g., Invoice Items)
 
 ```typescript
-import { extractFromDocument, createListField } from "@frasma-studio/extractor";
+import { extractFromDocument, createListField } from "@frasma/extractify";
 
 // Define schema with list fields
 const invoiceSchema = [
@@ -147,7 +147,7 @@ const result = await extractFromDocument<InvoiceData>({
 ### Using Helper Functions
 
 ```typescript
-import { createSimpleSchema, createListField } from "@frasma-studio/extractor";
+import { createSimpleSchema, createListField } from "@frasma/extractify";
 
 // Quick schema creation for simple fields
 const simpleSchema = createSimpleSchema([
@@ -179,7 +179,7 @@ const fullSchema = [...simpleSchema, productsField];
 ### Reusable Extractor
 
 ```typescript
-import { createDocumentExtractor } from "@frasma-studio/extractor";
+import { createDocumentExtractor } from "@frasma/extractify";
 
 // Create a reusable extractor with default settings
 const extractor = createDocumentExtractor(process.env.OPENAI_API_KEY, {
@@ -236,7 +236,7 @@ interface ExtractionResult<T> {
 ### Core Functions
 
 ```typescript
-import { pipe, compose, curry } from "@frasma-studio/extractor";
+import { pipe, compose, curry } from "@frasma/extractify";
 
 // Pipe: left-to-right composition
 const result = pipe(
@@ -261,7 +261,7 @@ add5(3); // 8
 ### Array Functions
 
 ```typescript
-import { map, filter, reduce, flatMap } from "@frasma-studio/extractor";
+import { map, filter, reduce, flatMap } from "@frasma/extractify";
 
 // All functions are curried and composable
 const double = map((x: number) => x * 2);
@@ -274,7 +274,7 @@ const result = pipe([1, 2, 3, 4], evens, double);
 ### Object Functions
 
 ```typescript
-import { pick, omit, merge } from "@frasma-studio/extractor";
+import { pick, omit, merge } from "@frasma/extractify";
 
 const user = { name: "John", email: "john@example.com", password: "secret" };
 
