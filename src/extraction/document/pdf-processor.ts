@@ -5,6 +5,7 @@
 
 import * as fs from "fs/promises";
 import * as path from "path";
+import * as os from "os";
 import type { ProcessedImage, ExtractorOptions } from "../types";
 import { ExtractionError } from "../types";
 import { optimizeImage } from "./image-processor";
@@ -29,6 +30,12 @@ const getPdfParse = (): PdfParseFn => {
   }
   return pdfParseModule;
 };
+
+/**
+ * Minimum characters per page to consider text extraction useful.
+ * Below this threshold, the PDF is likely scanned and needs image conversion.
+ */
+const MIN_CHARS_PER_PAGE = 50;
 
 /**
  * PDF processing result
@@ -141,39 +148,108 @@ export const getPdfInfo = async (
 };
 
 /**
- * Converts PDF pages to images using pdf-poppler or similar
- *
- * Note: For full PDF to image conversion, you would need additional
- * native dependencies like pdf-poppler, pdf2pic, or canvas.
- * This implementation uses pdf-parse for text extraction and
- * assumes the document is already processable by the Vision API.
- *
- * For production use, consider:
- * - pdf-poppler (requires poppler-utils installed)
- * - pdf2pic (requires GraphicsMagick/ImageMagick)
- * - @pdfjs-dist with canvas rendering
+ * Converts PDF pages to JPEG images using pdftoppm (poppler-utils).
+ * Requires `pdftoppm` to be installed on the system.
+ */
+const convertPdfToImages = async (
+  pdfPath: string,
+  options: Pick<ExtractorOptions, "maxImageDimension" | "imageQuality"> = {},
+): Promise<ProcessedImage[]> => {
+  const { execFile } = await import("child_process");
+  const { promisify } = await import("util");
+  const execFileAsync = promisify(execFile);
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "extractify-"));
+
+  try {
+    // Use pdftoppm to convert PDF pages to JPEG
+    // -jpeg: output JPEG format
+    // -r 200: 200 DPI (good balance of quality and size)
+    await execFileAsync("pdftoppm", [
+      "-jpeg",
+      "-r", "200",
+      pdfPath,
+      path.join(tmpDir, "page"),
+    ]);
+
+    // Read generated images
+    const files = await fs.readdir(tmpDir);
+    const imageFiles = files
+      .filter((f) => f.endsWith(".jpg"))
+      .sort();
+
+    const images: ProcessedImage[] = [];
+    for (let i = 0; i < imageFiles.length; i++) {
+      const imgPath = path.join(tmpDir, imageFiles[i]);
+      const processed = await optimizeImage(imgPath, options);
+      images.push({
+        ...processed,
+        pageNumber: i + 1,
+      });
+    }
+
+    return images;
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+};
+
+/**
+ * Checks if extracted text is meaningful enough for text-based extraction.
+ * Scanned PDFs often yield very little or no text.
+ */
+const hasUsefulText = (text: string, pageCount: number): boolean => {
+  const stripped = text.replace(/\s+/g, "").trim();
+  return stripped.length >= MIN_CHARS_PER_PAGE * pageCount;
+};
+
+/**
+ * Processes a PDF: extracts text and converts to images if text is insufficient.
+ * Uses pdftoppm (poppler-utils) for image conversion on scanned PDFs.
  */
 export const processPdf = async (
   input: Buffer | string,
-  _options: Pick<ExtractorOptions, "maxImageDimension" | "imageQuality"> = {},
+  options: Pick<ExtractorOptions, "maxImageDimension" | "imageQuality"> = {},
 ): Promise<PdfProcessingResult> => {
   try {
     const buffer = await validatePdfInput(input);
     const pdfParse = getPdfParse();
     const pdfData = await pdfParse(buffer);
 
-    // For now, we'll return the PDF info and text
-    // In a full implementation, you would convert each page to an image
+    // If text extraction is sufficient, return text-only result
+    if (hasUsefulText(pdfData.text, pdfData.numpages)) {
+      return {
+        totalPages: pdfData.numpages,
+        text: pdfData.text,
+        images: [],
+      };
+    }
 
-    // Create a placeholder that indicates PDF processing
-    // The actual Vision API can accept PDFs directly in some cases,
-    // or you would need native tools for conversion
+    // Text is insufficient (likely a scanned PDF) → convert to images
+    // We need a file path for pdf-poppler, so write buffer to a temp file if needed
+    let pdfPath: string;
+    let tmpFile: string | null = null;
 
-    return {
-      totalPages: pdfData.numpages,
-      text: pdfData.text,
-      images: [], // Would be populated by actual PDF-to-image conversion
-    };
+    if (typeof input === "string") {
+      pdfPath = input;
+    } else {
+      tmpFile = path.join(os.tmpdir(), `extractify-${Date.now()}.pdf`);
+      await fs.writeFile(tmpFile, buffer);
+      pdfPath = tmpFile;
+    }
+
+    try {
+      const images = await convertPdfToImages(pdfPath, options);
+      return {
+        totalPages: pdfData.numpages,
+        text: pdfData.text || undefined,
+        images,
+      };
+    } finally {
+      if (tmpFile) {
+        await fs.unlink(tmpFile).catch(() => {});
+      }
+    }
   } catch (error) {
     if (error instanceof ExtractionError) {
       throw error;
